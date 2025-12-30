@@ -1,0 +1,539 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Render 3D Detallado - Casa 13x17m</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #1a1a1a; font-family: 'Segoe UI', sans-serif; }
+        #info {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border-radius: 12px;
+            pointer-events: none;
+            max-width: 320px;
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        #controls {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 12px;
+            background: rgba(20, 20, 20, 0.9);
+            padding: 12px 24px;
+            border-radius: 40px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        button {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 14px;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        button:hover { background: #2563eb; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4); }
+        button.active { background: #1d4ed8; ring: 2px solid #93c5fd; }
+        button.secondary { background: #374151; color: #e5e7eb; }
+        button.secondary:hover { background: #4b5563; }
+        
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: rgba(255,255,255,0.1);
+            margin-right: 5px;
+            font-size: 0.8em;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="info">
+        <h1 class="text-2xl font-bold mb-3 bg-gradient-to-r from-blue-400 to-purple-400 bg-clip-text text-transparent">Casa 13x17m</h1>
+        <p class="text-sm text-gray-300 mb-4">Modelo arquitectónico renderizado en tiempo real.</p>
+        
+        <div class="space-y-2 text-xs text-gray-400">
+            <div class="flex items-center"><span class="badge text-blue-300">PB</span> Cochera, Sala, Comedor, Habitación</div>
+            <div class="flex items-center"><span class="badge text-purple-300">PA</span> 3 Recámaras, 2 Baños</div>
+        </div>
+        <div class="mt-4 pt-4 border-t border-gray-700 text-xs text-gray-500">
+            🖱️ Click izq: Rotar | Click der: Mover | Rueda: Zoom
+        </div>
+    </div>
+
+    <div id="controls">
+        <button onclick="toggleFloor(1)" id="btnP1">Planta Baja</button>
+        <button onclick="toggleFloor(2)" id="btnP2">Planta Alta</button>
+        <button onclick="toggleRoof()" id="btnRoof" class="secondary">Techo</button>
+        <button onclick="resetView()" class="secondary">Reset</button>
+    </div>
+
+    <!-- Import Map -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- SCENE SETUP ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x111827); // Dark background for better contrast
+        scene.fog = new THREE.Fog(0x111827, 20, 120);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(25, 30, 35);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.0;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.maxPolarAngle = Math.PI / 2 - 0.05;
+
+        // --- LIGHTING (Improved) ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        // Sun light
+        const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.2);
+        dirLight.position.set(20, 40, 20);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 4096; // High res shadows
+        dirLight.shadow.mapSize.height = 4096;
+        dirLight.shadow.camera.near = 0.5;
+        dirLight.shadow.camera.far = 100;
+        dirLight.shadow.camera.left = -25;
+        dirLight.shadow.camera.right = 25;
+        dirLight.shadow.camera.top = 25;
+        dirLight.shadow.camera.bottom = -25;
+        scene.add(dirLight);
+
+        // Fill light for soft shadows
+        const fillLight = new THREE.DirectionalLight(0xc7d2fe, 0.3);
+        fillLight.position.set(-10, 10, -10);
+        scene.add(fillLight);
+
+        // --- MATERIALS (Advanced) ---
+        const materials = {
+            wallWhite: new THREE.MeshStandardMaterial({ color: 0xf3f4f6, roughness: 0.9 }),
+            wallDark: new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.9 }),
+            floorTile: new THREE.MeshStandardMaterial({ color: 0xe5e7eb, roughness: 0.4, metalness: 0.1 }),
+            floorWood: new THREE.MeshStandardMaterial({ color: 0xa87954, roughness: 0.6 }),
+            glass: new THREE.MeshPhysicalMaterial({ 
+                color: 0xbfdbfe, transmission: 0.9, opacity: 0.3, transparent: true, roughness: 0.1 
+            }),
+            woodDark: new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.7 }),
+            fabricBlue: new THREE.MeshStandardMaterial({ color: 0x60a5fa, roughness: 1.0 }),
+            fabricGrey: new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 1.0 }),
+            metal: new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.2, metalness: 0.8 }),
+            carPaint: new THREE.MeshPhysicalMaterial({ color: 0x2563eb, metalness: 0.6, roughness: 0.2, clearcoat: 1.0 }),
+            tire: new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 }),
+            grass: new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 1.0 }),
+            ceramic: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.1 })
+        };
+
+        // --- GROUPS ---
+        const groundFloorGroup = new THREE.Group();
+        const upperFloorGroup = new THREE.Group();
+        const roofGroup = new THREE.Group();
+        scene.add(groundFloorGroup);
+        scene.add(upperFloorGroup);
+        scene.add(roofGroup);
+
+        // --- HELPERS FOR COMPLEX OBJECTS ---
+
+        function createBox(w, h, d, mat, x, y, z, parent) {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+            mesh.position.set(x, y + h/2, z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            parent.add(mesh);
+            return mesh;
+        }
+
+        // --- FURNITURE BUILDERS ---
+
+        function createDetailedBed(x, z, size, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0, z);
+
+            const w = size === 'king' ? 2.0 : (size === 'full' ? 1.4 : 1.0);
+            const l = 2.0;
+            const hBase = 0.4;
+            const hMattress = 0.2;
+
+            // Base
+            const base = new THREE.Mesh(new THREE.BoxGeometry(w, hBase, l), materials.woodDark);
+            base.position.y = hBase/2;
+            base.castShadow = true;
+            group.add(base);
+
+            // Mattress
+            const mattress = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, hMattress, l - 0.1), new THREE.MeshStandardMaterial({color: 0xffffff}));
+            mattress.position.y = hBase + hMattress/2;
+            group.add(mattress);
+
+            // Blanket
+            const blanket = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, l * 0.7), materials.fabricBlue);
+            blanket.position.set(0, hBase + hMattress + 0.025, l * 0.15);
+            blanket.castShadow = true;
+            group.add(blanket);
+
+            // Pillows
+            const pillowGeo = new THREE.BoxGeometry(0.6, 0.15, 0.4);
+            const p1 = new THREE.Mesh(pillowGeo, materials.fabricGrey);
+            p1.position.set(-w/4, hBase + hMattress + 0.075, -l/2 + 0.3);
+            group.add(p1);
+            if (size !== 'single') {
+                const p2 = p1.clone();
+                p2.position.set(w/4, hBase + hMattress + 0.075, -l/2 + 0.3);
+                group.add(p2);
+            }
+
+            // Headboard
+            const hb = new THREE.Mesh(new THREE.BoxGeometry(w + 0.2, 1.2, 0.1), materials.woodDark);
+            hb.position.set(0, 0.6, -l/2 - 0.05);
+            hb.castShadow = true;
+            group.add(hb);
+
+            parent.add(group);
+        }
+
+        function createDetailedSofa(x, z, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0, z);
+
+            // Base L-shape logic
+            // Main section
+            createBox(2.4, 0.4, 0.8, materials.fabricGrey, 0, 0, 0, group);
+            // Backrest
+            createBox(2.4, 0.8, 0.2, materials.fabricGrey, 0, 0, -0.3, group);
+            // Armrests
+            createBox(0.2, 0.6, 0.8, materials.fabricGrey, -1.1, 0, 0, group);
+            createBox(0.2, 0.6, 0.8, materials.fabricGrey, 1.1, 0, 0, group);
+            
+            // L-extension
+            createBox(0.8, 0.4, 1.2, materials.fabricGrey, -0.8, 0, 1.0, group);
+
+            parent.add(group);
+        }
+
+        function createDiningSet(x, z, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0, z);
+
+            // Table
+            const tableTop = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 0.05, 32), materials.woodDark);
+            tableTop.position.y = 0.75;
+            tableTop.castShadow = true;
+            group.add(tableTop);
+            
+            const tableBase = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.4, 0.75, 16), materials.woodDark);
+            tableBase.position.y = 0.375;
+            group.add(tableBase);
+
+            // Chairs
+            for(let i=0; i<6; i++) {
+                const angle = (i / 6) * Math.PI * 2;
+                const cx = Math.cos(angle) * 1.6;
+                const cz = Math.sin(angle) * 1.6;
+                
+                const chairGroup = new THREE.Group();
+                chairGroup.position.set(cx, 0, cz);
+                chairGroup.lookAt(0, 0, 0);
+
+                // Seat
+                createBox(0.4, 0.05, 0.4, materials.fabricBlue, 0, 0.45, 0, chairGroup);
+                // Legs
+                createBox(0.05, 0.45, 0.05, materials.woodDark, -0.15, 0, -0.15, chairGroup);
+                createBox(0.05, 0.45, 0.05, materials.woodDark, 0.15, 0, -0.15, chairGroup);
+                createBox(0.05, 0.45, 0.05, materials.woodDark, -0.15, 0, 0.15, chairGroup);
+                createBox(0.05, 0.45, 0.05, materials.woodDark, 0.15, 0, 0.15, chairGroup);
+                // Back
+                const back = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.05), materials.woodDark);
+                back.position.set(0, 0.7, 0.18);
+                chairGroup.add(back);
+
+                group.add(chairGroup);
+            }
+            parent.add(group);
+        }
+
+        function createDetailedCar(x, z, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0.3, z); // Lift for wheels
+
+            // Body
+            const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.6, 4.2), materials.carPaint);
+            body.position.y = 0.3;
+            body.castShadow = true;
+            group.add(body);
+
+            // Cabin
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.5, 2.2), new THREE.MeshPhysicalMaterial({color: 0x111827, roughness: 0.2, metalness: 0.8}));
+            cabin.position.set(0, 0.85, -0.2);
+            group.add(cabin);
+
+            // Wheels
+            const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.2, 16);
+            wheelGeo.rotateZ(Math.PI / 2);
+            
+            const w1 = new THREE.Mesh(wheelGeo, materials.tire); w1.position.set(-0.9, 0, 1.2); group.add(w1);
+            const w2 = new THREE.Mesh(wheelGeo, materials.tire); w2.position.set(0.9, 0, 1.2); group.add(w2);
+            const w3 = new THREE.Mesh(wheelGeo, materials.tire); w3.position.set(-0.9, 0, -1.2); group.add(w3);
+            const w4 = new THREE.Mesh(wheelGeo, materials.tire); w4.position.set(0.9, 0, -1.2); group.add(w4);
+
+            parent.add(group);
+        }
+
+        function createToilet(x, z, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0, z);
+            
+            // Base
+            createBox(0.4, 0.4, 0.5, materials.ceramic, 0, 0, 0, group);
+            // Tank
+            createBox(0.5, 0.4, 0.2, materials.ceramic, 0, 0.6, -0.25, group);
+            // Lid (Torus simplified)
+            const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.05), materials.ceramic);
+            lid.position.set(0, 0.42, 0.1);
+            group.add(lid);
+            
+            parent.add(group);
+        }
+
+        function createTree(x, z, parent) {
+            const group = new THREE.Group();
+            group.position.set(x, 0, z);
+
+            // Trunk
+            const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.15, 1.0, 8), materials.woodDark);
+            trunk.position.y = 0.5;
+            trunk.castShadow = true;
+            group.add(trunk);
+
+            // Leaves (Cone)
+            const leaves = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2, 8), materials.grass);
+            leaves.position.y = 1.5;
+            leaves.castShadow = true;
+            group.add(leaves);
+
+            parent.add(group);
+        }
+
+        // --- WALL GENERATION ---
+        function createWall(x, z, width, depth, height, group) {
+            const mesh = new THREE.Mesh(new THREE.BoxGeometry(width, height, depth), materials.wallWhite);
+            mesh.position.set(x, height/2, z);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            group.add(mesh);
+            return mesh;
+        }
+
+        function createLotShape() {
+            const shape = new THREE.Shape();
+            const depth = 17;
+            const width = 13;
+            const curveStartDepth = 3;
+            shape.moveTo(0, 0); 
+            shape.lineTo(width, 0); 
+            shape.lineTo(width, -(depth - curveStartDepth)); 
+            shape.quadraticCurveTo(width/2, -depth - 1, 0, -(depth - curveStartDepth));
+            shape.lineTo(0, 0); 
+            return shape;
+        }
+
+        // --- CONSTRUCT HOUSE ---
+        
+        // 1. Structure
+        const lotShape = createLotShape();
+        const extrudeSettings = { depth: 0.2, bevelEnabled: false };
+        
+        // Slabs
+        const groundSlab = new THREE.Mesh(new THREE.ExtrudeGeometry(lotShape, extrudeSettings), materials.floorTile);
+        groundSlab.rotation.x = Math.PI / 2;
+        groundSlab.position.set(0, 0.2, 17);
+        groundSlab.receiveShadow = true;
+        groundFloorGroup.add(groundSlab);
+
+        const upperSlab = new THREE.Mesh(new THREE.ExtrudeGeometry(lotShape, extrudeSettings), materials.floorWood);
+        upperSlab.rotation.x = Math.PI / 2;
+        upperSlab.position.set(0, 3.0, 17);
+        upperSlab.receiveShadow = true;
+        upperFloorGroup.add(upperSlab);
+
+        const roofSlab = new THREE.Mesh(new THREE.ExtrudeGeometry(lotShape, extrudeSettings), materials.wallWhite);
+        roofSlab.rotation.x = Math.PI / 2;
+        roofSlab.position.set(0, 6.0, 17);
+        roofGroup.add(roofSlab);
+
+        // Ground Floor Walls
+        const h = 2.8;
+        const th = 0.2;
+        // Perimeter
+        createWall(6.5, 0.1, 13, th, h, groundFloorGroup); // Back
+        createWall(0.1, 8.5, th, 17, h, groundFloorGroup); // Left
+        createWall(12.9, 4, th, 8, h, groundFloorGroup); // Right (Garage partial)
+        
+        // Internal
+        createWall(3, 3, 6, th, h, groundFloorGroup); // Kitchen/Laundry
+        createWall(5, 1.5, th, 3, h, groundFloorGroup); // Laundry/Living
+        createWall(8, 2, th, 4, h, groundFloorGroup); // Bed 1 Back
+        createWall(8, 5, th, 4, h, groundFloorGroup); // Bed 1 Front
+        createWall(10.5, 3.5, 5, th, h, groundFloorGroup); // Bed 1 Door
+        
+        // Bathroom Guest Box
+        createWall(5, 11, th, 2, h, groundFloorGroup); // Side
+        createWall(6.5, 10, 3, th, h, groundFloorGroup); // Front
+
+        // Upper Floor Walls
+        const uh = 2.8;
+        const uy = 3.0;
+        const upperWalls = new THREE.Group();
+        upperWalls.position.y = uy;
+        upperFloorGroup.add(upperWalls);
+
+        createWall(6.5, 0.1, 13, th, uh, upperWalls); // Back
+        createWall(0.1, 8.5, th, 17, uh, upperWalls); // Left
+        createWall(12.9, 8.5, th, 17, uh, upperWalls); // Right
+        createWall(6.5, 14, 13, th, uh, upperWalls); // Front Facade (simplified at z=14)
+
+        createWall(6.5, 5, 13, th, uh, upperWalls); // Divider Rooms
+        createWall(6.5, 2.5, th, 5, uh, upperWalls); // Divider Bed 2-3
+        createWall(7, 10, th, 8, uh, upperWalls); // Master Bath Divider
+
+        // --- OBJECTS INSTANTIATION ---
+
+        // PB Furniture
+        createDetailedCar(10.5, 13, groundFloorGroup);
+        createDetailedSofa(3, 9, groundFloorGroup);
+        createDiningSet(5, 7.5, groundFloorGroup); // Moved slightly
+        
+        // Kitchen
+        createBox(0.8, 1.8, 0.8, materials.metal, 0.6, 0, 15.5, groundFloorGroup); // Fridge
+        createBox(0.8, 0.9, 0.8, materials.wallDark, 2, 0, 16.5, groundFloorGroup); // Stove
+        // Counters
+        createBox(4, 0.9, 0.6, materials.wallWhite, 2, 0, 0.3, groundFloorGroup);
+        createBox(0.6, 0.9, 3, materials.wallWhite, 0.3, 0, 2, groundFloorGroup);
+
+        // Bed 1
+        createDetailedBed(11, 2, 'full', groundFloorGroup);
+        // Bath 1
+        createToilet(12.5, 4.5, groundFloorGroup);
+        // Guest Bath
+        createToilet(7.5, 10.5, groundFloorGroup);
+
+        // Stairs
+        const stairs = new THREE.Group();
+        for(let i=0; i<14; i++) {
+            const s = new THREE.Mesh(new THREE.BoxGeometry(2, 0.2, 0.3), materials.woodDark);
+            s.position.set(9, i*0.2 + 0.1, 7.5 + i*0.3);
+            s.castShadow = true;
+            stairs.add(s);
+        }
+        groundFloorGroup.add(stairs);
+
+        // PA Furniture
+        // Master Bed (Front)
+        createDetailedBed(3.5, 11, 'king', upperWalls);
+        // Master Bath
+        createToilet(12, 8, upperWalls);
+        createBox(1.5, 0.1, 1.5, materials.ceramic, 11, 0.1, 6, upperWalls); // Shower base
+        
+        // Bed 2
+        createDetailedBed(3, 2.5, 'full', upperWalls);
+        // Bed 3
+        createDetailedBed(10, 2.5, 'full', upperWalls);
+        // Shared Bath
+        createToilet(7, 12, upperWalls);
+
+        // Garden
+        createTree(2, 16, groundFloorGroup);
+        createTree(4, 15, groundFloorGroup);
+        createTree(6, 16.5, groundFloorGroup);
+
+        // --- ANIMATION ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            renderer.render(scene, camera);
+        }
+        
+        // Initialize
+        controls.target.set(6.5, 0, 8.5);
+        animate();
+
+        // --- UI HANDLERS ---
+        window.toggleFloor = (floor) => {
+            const btn1 = document.getElementById('btnP1');
+            const btn2 = document.getElementById('btnP2');
+            
+            if (floor === 1) {
+                // Focus PB
+                upperFloorGroup.visible = false;
+                roofGroup.visible = false;
+                document.getElementById('btnRoof').classList.remove('active');
+                btn1.classList.add('active');
+                btn2.classList.remove('active');
+            } else {
+                // Focus PA + PB
+                groundFloorGroup.visible = true;
+                upperFloorGroup.visible = true;
+                roofGroup.visible = false;
+                document.getElementById('btnRoof').classList.remove('active');
+                btn1.classList.remove('active');
+                btn2.classList.add('active');
+            }
+        };
+
+        window.toggleRoof = () => {
+            roofGroup.visible = !roofGroup.visible;
+            const btn = document.getElementById('btnRoof');
+            if(roofGroup.visible) {
+                btn.classList.add('active');
+                upperFloorGroup.visible = true;
+                groundFloorGroup.visible = true;
+            } else {
+                btn.classList.remove('active');
+            }
+        };
+
+        window.resetView = () => {
+            controls.reset();
+            camera.position.set(25, 30, 35);
+            controls.target.set(6.5, 0, 8.5);
+        };
+
+        // Start state
+        toggleFloor(2);
+
+    </script>
+</body>
+</html>
